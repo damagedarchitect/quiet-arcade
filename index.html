@@ -23274,7 +23274,7 @@ Arcade.register({
     function rebuild() { cells = new Map(); for (const b of blocks) { if (b.gone) continue; const k = ck(b.x, b.y, b.z); let a = cells.get(k); if (!a) cells.set(k, a = []); a.push(b); } }
     function near(x, y, z, fn) { const i0 = Math.floor(x / BS), j0 = Math.floor(y / BS), k0 = Math.floor(z / BS); for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) for (let k = k0 - 1; k <= k0 + 1; k++) { const a = cells.get(hk(i, j, k)); if (a) for (const o of a) fn(o); } }
     function wake(b, vx, vy, vz) {
-      if (b.gone) return; if (!b.awake) { b.awake = true; b.still = 0; b.freed = false; b.sx = b.x; b.sy = b.y; b.sz = b.z; }
+      if (b.gone) return; if (!b.awake) { b.awake = true; b.moved = true; b.still = 0; b.freed = false; b.sx = b.x; b.sy = b.y; b.sz = b.z; }
       b.vx += vx; b.vy += vy; b.vz += vz; const k = Math.min(1, Math.hypot(vx, vy, vz) / 5); b.wx += rnd(-3, 3) * k; b.wz += rnd(-3, 3) * k; b.wy += rnd(-1, 1) * k;
     }
     // a block that has moved out of its spot lets go of whatever was resting on it: those wake and fall if nothing else holds them
@@ -23283,7 +23283,7 @@ Arcade.register({
     let structDirty = false, structT = 0;
     function structure() {
       const map = new Map(), cell = b => Math.floor(b.x / BS) + ',' + Math.floor(b.y / BS) + ',' + Math.floor(b.z / BS);
-      for (const b of blocks) if (!b.awake && !b.gone) { b.sd = 99; map.set(cell(b), b); }
+      for (const b of blocks) if (!b.awake && !b.gone && !b.moved) { b.sd = 99; map.set(cell(b), b); }   // only intact bricks are glued; loose debris is checked by looseCheck
       const dq = []; for (const b of map.values()) if (b.y < BS * .7) { b.sd = 0; dq.push(b); }
       for (let h = 0; h < dq.length; h++) {
         const b = dq[h], i = Math.floor(b.x / BS), j = Math.floor(b.y / BS), k = Math.floor(b.z / BS);
@@ -23294,11 +23294,32 @@ Arcade.register({
       }
       for (const b of map.values()) if (b.sd > 3) wake(b, 0, 0, 0);
     }
+    /* Loose debris has no glue: a sleeping loose block stays put only if blocks right under it hold up its centre. If its
+       centre hangs past the edge it tips off; if nothing is under it at all it falls. Checked bottom-up a few times a second. */
+    let looseT = 0;
+    function looseCheck() {
+      const sl = blocks.filter(b => !b.awake && !b.gone && b.moved).sort((a, b) => a.y - b.y);
+      for (const b of sl) b.sup = false;
+      for (const b of sl) {
+        if (b.y < BS * .6) { b.sup = true; continue; }
+        let n = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, ax = 0, az = 0;
+        near(b.x, b.y - BS, b.z, o => {
+          if (o === b || o.gone || (o.awake ? !o.ground : o.moved && !o.sup)) return;
+          const dy = b.y - o.y; if (dy < BS * .75 || dy > BS * 1.2) return;
+          if (Math.abs(b.x - o.x) >= BS || Math.abs(b.z - o.z) >= BS) return;
+          n++; ax += o.x; az += o.z; x0 = Math.min(x0, o.x - BS / 2); x1 = Math.max(x1, o.x + BS / 2); z0 = Math.min(z0, o.z - BS / 2); z1 = Math.max(z1, o.z + BS / 2);
+        });
+        if (!n) { wake(b, 0, 0, 0); continue; }
+        const tol = BS * .06; if (b.x > x0 - tol && b.x < x1 + tol && b.z > z0 - tol && b.z < z1 + tol) { b.sup = true; continue; }
+        ax /= n; az /= n; const dx = b.x - ax, dz = b.z - az, d = Math.hypot(dx, dz) || 1;
+        wake(b, dx / d * 1.4, .4, dz / d * 1.4); b.wz -= dx / d * 3; b.wx += dz / d * 3;
+      }
+    }
     function freeAbove(b) { b.freed = true; near(b.sx, b.sy + BS, b.sz, o => { if (!o.awake && !o.gone && o.y > b.sy + BS * .5 && Math.abs(o.x - b.sx) < BS * .98 && Math.abs(o.z - b.sz) < BS * .98) wake(o, 0, 0, 0); }); }
     function resolve(a, o) {
       const dx = a.x - o.x, dy = a.y - o.y, dz = a.z - o.z, px = BS - Math.abs(dx), py = BS - Math.abs(dy), pz = BS - Math.abs(dz);
       if (px <= 0 || py <= 0 || pz <= 0) return;
-      let nx = 0, ny = 0, nz = 0, p; if (py <= px && py <= pz) { ny = dy >= 0 ? 1 : -1; p = py; } else if (px <= pz) { nx = dx >= 0 ? 1 : -1; p = px; } else { nz = dz >= 0 ? 1 : -1; p = pz; }
+      let nx = 0, ny = 0, nz = 0, p; if (py <= px && py <= pz && Math.min(px, pz) > BS * .1) { ny = dy >= 0 ? 1 : -1; p = py; } else if (px <= pz) { nx = dx >= 0 ? 1 : -1; p = px; } else { nz = dz >= 0 ? 1 : -1; p = pz; }
       let rvx = a.vx - o.vx, rvy = a.vy - o.vy, rvz = a.vz - o.vz, vn = rvx * nx + rvy * ny + rvz * nz;
       // a sleeping block is solid ground until it is struck hard enough to knock it loose
       if (!o.awake && vn < 0 && -vn * Math.sqrt(a.m / o.m) > o.hard * .25) wake(o, 0, 0, 0);
@@ -23430,6 +23451,7 @@ Arcade.register({
       if (mode === 'timed' && (state === 'swing' || state === 'aim' || state === 'pull' || state === 'done') && timeLeft > 0) { timeLeft -= dt; if (timeLeft <= 0) { timeLeft = 0; state = 'over'; const s = api.save.get(); const coinsGot = Math.round(total / 3); api.save.put({ ...s, best: Math.max(s.best || 0, total), coins: (s.coins || 0) + coinsGot }); api.dialog({ title: 'Time!', cls: 'win', html: `<p class="big">${total}</p><p>+${coinsGot} coins</p>`, actions: [{ label: 'Next site', onClick: () => load(level + 1) }, { label: 'Ball shop', ghost: true, onClick: () => { load(level + 1); shop(); } }] }); } }
       if (state === 'pull' && drag) pullPose();
       structT -= dt; if (structDirty && structT <= 0) { structDirty = false; structT = .08; structure(); }
+      looseT -= dt; if (looseT <= 0) { looseT = .2; looseCheck(); }
       const sub = 8, ddt = Math.min(dt, 1 / 30); for (let k = 0; k < sub; k++) { const h = ddt / sub; if (k % 2 === 0) blockStep(h * 2); if (state === 'swing' || state === 'done' || ((mode === 'timed' || mode === 'zen') && state !== 'pull')) { swingStep(h); hitBlocks(); } }
       // zen: no swing count, no target; when the site is (almost) flat, the next one rolls in
       if (mode === 'zen') { const flat = blocks.filter(b => b.counted).length / blocks.length; if (flat >= .9 && !flatAt) { flatAt = S.t; api.toast(`${siteName} flattened! Next site…`); api.tone(523, { dur: .12 }); api.tone(784, { dur: .2, delay: .12 }); } if (flatAt && S.t - flatAt > 3) { flatAt = 0; load(level + 1); } }
@@ -23448,7 +23470,7 @@ Arcade.register({
       S.set('Site', level + 1); S.set('Swing', mode === 'zen' ? '∞' : mode === 'timed' ? `${Math.ceil(timeLeft)} s` : `${Math.min(3, swings + (state === 'aim' ? 1 : 0))}/3`); S.set('Damage', total); S.set('Target', mode === 'timed' || mode === 'zen' ? '∞' : target());
     }
     init();
-    window.__wb = { structure: () => structure(), load: n => load(n), get ball() { return ball; }, get blocks() { return blocks; }, get state() { return state; }, get ballM() { return ballM; } };
+    window.__wb = { structure: () => structure(), looseCheck: () => looseCheck(), load: n => load(n), get ball() { return ball; }, get blocks() { return blocks; }, get state() { return state; }, get ballM() { return ballM; } };
     S.onDestroy(() => { delete window.__wb; });
     return { destroy: S.destroy };
   },
@@ -23493,20 +23515,20 @@ Arcade.register({
     function section(k) {
       if (secs[k]) return secs[k];
       const R = mulberry(seed + k * 104729), n0 = k * SECN, kf = [], ents = [];
-      const narrowMin = clamp(.5 - k * .03, .3, .5);
-      kf.push({ n: n0, c: .5, w: .26, iw: 0 }, { n: n0 + 18, c: .5, w: .26, iw: 0 });
-      let n = n0 + 18, c = .5, w = .26;
+      const narrowMin = clamp(.52 - k * .02, .38, .52);   // the river never pinches below ~38% of the screen
+      kf.push({ n: n0, c: .5, w: .32, iw: 0 }, { n: n0 + 18, c: .5, w: .32, iw: 0 });
+      let n = n0 + 18, c = .5, w = .32;
       while (n < n0 + SECN - 40) {
         n += 22 + Math.floor(R() * 30);
         if (n > n0 + SECN - 40) n = n0 + SECN - 40;
         w = k === 0 && n < 80 ? .62 : narrowMin + R() * (.86 - narrowMin);
         c = clamp(c + (R() - .5) * .35, .04 + w / 2, .96 - w / 2);
-        const isl = k > 0 || n > n0 + 120 ? (w > .55 && R() < .35 + k * .05) : false;
-        const iw = isl ? Math.min(w - .3, w * (.25 + R() * .25)) : 0;
+        const isl = k > 0 || n > n0 + 120 ? (w > .66 && R() < .35 + k * .05) : false;
+        const iw = isl ? Math.min(w - .44, w * (.2 + R() * .2)) : 0;   // each channel beside an island stays at least ~22% wide
         kf.push({ n, c, w, iw: Math.max(0, iw) });
         if (isl && R() < .6) { n += 14 + Math.floor(R() * 20); kf.push({ n, c, w, iw: Math.max(0, iw) }); }   // hold the island a while
       }
-      kf.push({ n: n0 + SECN - 16, c: .5, w: .26, iw: 0 });
+      kf.push({ n: n0 + SECN - 16, c: .5, w: .32, iw: 0 });
       const sec = { k, n0, kf, ents };
       secs[k] = sec;
       // things on the water: spaced rows, fuel never within 45 rows of the last fuel and never at the very start
@@ -23543,7 +23565,7 @@ Arcade.register({
     function riverAt(n) {   // n = world row (fractional). In the retro section the river steps in blocks, as it looks.
       if (n < 0) n = 0;
       if (is8() || secOf(n) === retroSec) n = Math.floor(n / 4) * 4;
-      const v = rawAt(n); return { c: v.c, w: v.w, iw: v.iw > .015 ? v.iw : 0, l: v.c - v.w / 2, r: v.c + v.w / 2 };
+      const v = rawAt(n), iw2 = Math.min(v.iw, Math.max(0, v.w - .4)); return { c: v.c, w: v.w, iw: iw2 > .015 ? iw2 : 0, l: v.c - v.w / 2, r: v.c + v.w / 2 };
     }
     const onLand = (fx, wy) => { const v = riverAt(wy / RW); if (fx < v.l || fx > v.r) return true; if (v.iw && fx > v.c - v.iw / 2 && fx < v.c + v.iw / 2) return true; return false; };
 
@@ -23808,7 +23830,7 @@ Arcade.register({
     function vineOf(s) { const mid = s.i * SEGW + SEGW / 2, L = 200, a = Math.sin(S.t * 1.7 + s.ph) * .9; return { px: mid, py: GY - 250, x: mid + Math.sin(a) * L, y: GY - 250 + Math.cos(a) * L, a, va: Math.cos(S.t * 1.7 + s.ph) * .9 * 1.7, L }; }
     function newGame() { seed = (Math.random() * 1e9) >>> 0; segs = new Map(); logs = []; parts = []; score = 0; time = 180; lives = 3; started = false; spawn(80); S.say('Jungle Leap', 'Arrows to run · middle to jump'); }
     const HANG = 45;   // hands are 45 px above the feet
-    function fruitPos(s, fr) { const mid = s.i * SEGW + SEGW / 2; if (s.kind === 'vine') { const a = (fr.q - 2) * .32, R2 = 200 + HANG / 2; return [mid + Math.sin(a) * R2, GY - 250 + Math.cos(a) * R2]; } return [mid + (fr.q - 2) * 34, GY - 70 - Math.sin((fr.q / 4) * Math.PI) * 60]; }
+    function fruitPos(s, fr) { const mid = s.i * SEGW + SEGW / 2; if (s.kind === 'vine') { const a = (fr.q - 2) * .32, R2 = 200 + HANG / 2; return [mid + Math.sin(a) * R2, GY - 250 + Math.cos(a) * R2]; } return [mid + (fr.q - 2) * 34, GY - 48 - Math.sin((fr.q / 4) * Math.PI) * 46]; }
     function bodyC() { if (p.vine) { const v = vineOf(p.vine); return [v.x + Math.sin(v.a) * HANG / 2, v.y + Math.cos(v.a) * HANG / 2]; } return [p.x, p.y - 24]; }
     function spawn(x) { p = { x, y: GY, vx: 0, vy: 0, ground: true, vine: null, face: 1, under: false, climb: null }; camY = 0; alive = true; hurtT = 1.2; grabCool = 0; cam = { x: x }; }
     function die(why) {
@@ -23942,9 +23964,9 @@ Arcade.register({
       // the explorer: the original jungle man (yellow shirt, blue trousers), drawn with real limbs and run / jump / swing poses
       if (alive !== false || Math.floor(t * 10) % 2) { const blink = hurtT > 0 && Math.floor(t * 12) % 2; if (!blink) {
         const ph = p.ground ? p.x / 9 : 0, run = p.ground ? Math.sin(ph) : 0, air = !p.ground && !p.vine, sw = !!p.vine, bob = p.ground ? Math.abs(Math.cos(ph)) * 1.5 : 0;
+        { const gy0 = p.under || p.climb !== null ? TF : groundAt(p.x), h = typeof gy0 === 'number' ? gy0 - p.y : -1; if (!sw && h >= -3 && h < 160) { const k2 = Math.max(.35, 1 - h / 140); g.fillStyle = `rgba(0,0,0,${.38 * k2})`; g.beginPath(); g.ellipse(p.x, gy0 + 1, 13 * k2, 3.2 * k2, 0, 0, 7); g.fill(); } }   // the shadow stays on the ground and shrinks as he rises
         g.save(); if (sw) { const v = vineOf(p.vine); g.translate(v.x, v.y); g.rotate(-v.a); g.translate(0, HANG); } else g.translate(p.x, p.y - bob); g.scale(p.face, 1);
         const skin = '#e8a070', skinD = '#c9805a', shirt = '#ffd23f', shirtD = '#e0a91f', pants = '#2a6aa8', pantsD = '#1d4f80', boot = '#5a3a1a';
-        g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.ellipse(0, bob + 1, 11, 2.5, 0, 0, 7); g.fill();
         const limb = (pts, w, c) => { g.strokeStyle = c; g.lineWidth = w; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(pts[0], pts[1]); for (let k = 2; k < pts.length; k += 2) g.lineTo(pts[k], pts[k + 1]); g.stroke(); };
         // legs: hip, knee, foot
         const L1 = air ? [-2, -14, -7, -8, -5, -1] : sw ? [-2, -14, -3, -7, -5, 0] : [-2, -14, -2 - run * 4, -7, -2 - run * 8, 0];
