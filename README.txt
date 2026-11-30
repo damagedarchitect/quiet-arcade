@@ -1,8 +1,8 @@
 QUIET ARCADE - 100 games, no ads, no accounts, works offline
 
 PHONE (iPhone or Android) - install it as an app:
-  1. Put this folder on a free static host: drag the zip onto app.netlify.com/drop
-     or Cloudflare Pages (Workers & Pages > Create > Drag and drop).
+  1. It is published on GitHub Pages (python tools/publish.py). Any static host works too:
+     the zip can go onto Cloudflare Pages or Netlify Drop as a spare copy.
   2. Open the link once.  iPhone: Safari > Share > Add to Home Screen.
      Android: Chrome > menu > Install app.
   3. From then on it opens from the home-screen icon and works with no internet.
